@@ -1,0 +1,25 @@
+# ---- 运行时数据 / 大文件：不入库 ----
+运行环境/
+_上传暂存/
+整理输出/
+_tmp/
+__pycache__/
+*.pyc
+
+# ---- 本机隐私 / 临时文件 ----
+访问口令.txt
+我方简称.txt
+mapping.json
+服务日志.txt
+*.log
+_mascot/
+index.html.bak_ui
+*.bak*
+*.old
+
+# ---- 与这个工具无关的一次性脚本（里面有个人路径，别推）----
+classify.py
+
+# ---- 系统杂项 ----
+.DS_Store
+Thumbs.db

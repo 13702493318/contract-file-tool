@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>合同文件整理工具</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    background: linear-gradient(135deg, #f5f7fa 0%, #e9edf5 100%);
+    min-height: 100vh; display: flex; justify-content: center; align-items: center; padding: 24px;
+    color: #2c3e50;
+  }
+  .card {
+    background: #fff; border-radius: 16px; box-shadow: 0 10px 40px rgba(0,0,0,.08);
+    width: 660px; max-width: 100%; padding: 36px;
+  }
+  h1 { font-size: 22px; margin-bottom: 6px; }
+  .sub { color: #8a94a6; font-size: 13px; margin-bottom: 24px; }
+  .drop {
+    border: 2px dashed #c3cbd8; border-radius: 12px; padding: 34px 20px; text-align: center;
+    cursor: pointer; transition: .2s; margin-bottom: 20px; background: #fafbfd;
+  }
+  .drop:hover, .drop.over { border-color: #4f7cff; background: #f0f5ff; }
+  .drop .big { font-size: 40px; margin-bottom: 8px; }
+  .drop .hint { color: #5a6b85; font-size: 14px; }
+  .drop .path { color: #4f7cff; font-size: 13px; margin-top: 8px; word-break: break-all; }
+  .filelist { margin: -8px 0 16px; }
+  .filelist .item {
+    display: flex; align-items: center; justify-content: space-between;
+    background: #f3f6fb; border: 1px solid #e2e8f2; border-radius: 8px;
+    padding: 7px 12px; margin-bottom: 6px; font-size: 13px; color: #2c3e50;
+  }
+  .filelist .item .name { flex: 1; word-break: break-all; padding-right: 10px; }
+  .filelist .item .del {
+    background: #ffe6e6; color: #d64545; border: none; border-radius: 6px;
+    padding: 3px 10px; font-size: 12px; cursor: pointer; flex: none;
+  }
+  .filelist .item .del:hover { background: #ffd0d0; }
+  .filelist .item .mov {
+    background: #eef1f6; color: #4a5871; border: none; border-radius: 6px;
+    padding: 3px 8px; font-size: 12px; cursor: pointer; flex: none; margin-right: 6px;
+  }
+  .filelist .item .mov:hover { background: #e2e7ef; }
+  .filelist .item .mov:disabled { color: #c8d0dd; cursor: default; background: #f6f8fb; }
+  .filelist .tip { font-size: 12px; color: #8a94a6; margin: -6px 0 14px; }
+  .outrow { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+  .outrow label { font-size: 13px; color: #5a6b85; white-space: nowrap; }
+  .outrow input {
+    flex: 1; padding: 9px 12px; border: 1px solid #c3cbd8; border-radius: 8px;
+    font-size: 13px; color: #2c3e50;
+  }
+  .outrow button { flex: none; padding: 9px 14px; }
+  .btns { display: flex; gap: 10px; margin-bottom: 10px; }
+  .btns.last { margin-bottom: 20px; }
+  button {
+    flex: 1; padding: 13px; border: none; border-radius: 10px; font-size: 15px; cursor: pointer;
+    background: #4f7cff; color: #fff; font-weight: 600; transition: .15s;
+  }
+  button:hover { background: #3d68e8; }
+  button:disabled { background: #b8c4d8; cursor: not-allowed; }
+  button.secondary { background: #eef1f6; color: #4a5871; }
+  button.secondary:hover { background: #e2e7ef; }
+  /* 合并按钮：绿色系 */
+  button.merge { background: #eaf7ef; color: #1e7d44; border: 1px solid #bfe6cc; }
+  button.merge:hover { background: #d7f0e2; }
+  button.merge:disabled { background: #f4f5f8; color: #b8c4d8; border-color: #e2e8f2; }
+  /* 拆分按钮：青蓝色系 */
+  button.splitbtn { background: #e6f4fa; color: #0f6b85; border: 1px solid #b9dff0; }
+  button.splitbtn:hover { background: #d3ecf7; }
+  button.splitbtn:disabled { background: #f4f5f8; color: #b8c4d8; border-color: #e2e8f2; }
+
+  /* 结果面板里的「要你看一眼」清单（拆分时会用） */
+  /* 注意：这里都带 .result 前缀，否则会被下面 .result li 的同权重规则覆盖 */
+  .result .issues { margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: #fff8e6; border: 1px solid #f0dfae; }
+  .result .issues.clean { background: #f1faf3; border-color: #c8e6d0; }
+  .result .issues .ih { font-size: 13px; font-weight: 600; color: #8a6416; margin-bottom: 6px; }
+  .result .issues.clean .ih { color: #1e8e4e; }
+  .result .issues ul { list-style: none; max-height: 190px; overflow-y: auto; }
+  .result .issues li { position: relative; padding: 5px 0 5px 18px; font-size: 13px; color: #6b5320; line-height: 1.55; word-break: break-all; }
+  .result .issues li::before { content: '·'; position: absolute; left: 5px; top: 4px; color: #b99446; font-weight: 700; }
+  .result .issues li.warn { color: #8c3b1e; }
+  .result .issues li.warn::before { content: '!'; color: #d64545; }
+  .result .issues li .fn { font-size: 11.5px; color: #a08a5e; margin-right: 6px; }
+
+  /* 入库单编号清单（整理时展示，每条可复制） */
+  .result .ruku { margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: #eef4ff; border: 1px solid #c9dcff; }
+  .result .ruku .ruku-h { font-size: 13px; font-weight: 600; color: #2f5db3; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .result .ruku .ruku-actions { display: flex; align-items: center; gap: 6px; }
+  .result .ruku .rk-copyall { background: #4f7cff; color: #fff; border: none; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; width: auto; }
+  .result .ruku .rk-copyall:hover { background: #3d68e8; }
+  .result .ruku .rk-copyall.plain { background: #fff; color: #2f5db3; border: 1px solid #c9dcff; }
+  .result .ruku .rk-copyall.plain:hover { background: #eef4ff; }
+  .result .ruku .rk-copyall.done { background: #34b96a; color: #fff; }
+  .result .ruku ul { list-style: none; }
+  .result .ruku li { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 13px; color: #2c3e50; border-bottom: 1px dashed #dce7fb; }
+  .result .ruku li:last-child { border-bottom: none; }
+  .result .ruku .rk-supplier { flex: none; font-weight: 600; color: #1e3a6e; }
+  .result .ruku .rk-field { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .result .ruku .rk-label { flex: none; font-size: 11.5px; color: #7a8db0; }
+  .result .ruku .rk-val { font-family: "Consolas", monospace; font-size: 13px; color: #1e3a6e; background: #fff; border: 1px solid #dce7fb; border-radius: 6px; padding: 3px 8px; word-break: break-all; }
+  .result .ruku .rk-val.empty { color: #b0bccf; font-family: inherit; }
+  .result .ruku .rk-copy {
+    flex: none; background: #4f7cff; color: #fff; border: none; border-radius: 6px;
+    padding: 4px 10px; font-size: 12px; cursor: pointer; width: auto;
+  }
+  .result .ruku .rk-copy:hover { background: #3d68e8; }
+  .result .ruku .rk-copy.done { background: #34b96a; }
+  .log {
+    background: #1e2430; color: #cfe0f5; border-radius: 10px; padding: 16px; height: 220px;
+    overflow-y: auto; font-family: "Consolas", "Courier New", monospace; font-size: 12.5px;
+    line-height: 1.7; white-space: pre-wrap; margin-bottom: 20px;
+  }
+  .log .ok { color: #6ee7a8; }
+  .log .warn { color: #ffd166; }
+  .log .err { color: #ff8a8a; }
+  .result { display: none; background: #eefaf1; border: 1px solid #bfe6cc; border-radius: 10px; padding: 16px; }
+  .result h3 { font-size: 15px; margin-bottom: 10px; color: #1e8e4e; }
+  .result ul { list-style: none; }
+  .result li { padding: 4px 0; font-size: 13.5px; color: #35543f; }
+  .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .status-dot.idle { background: #b8c4d8; }
+  .status-dot.run { background: #4f7cff; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .3; } }
+  #statusText { font-size: 13px; color: #5a6b85; margin-bottom: 14px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tabs .tab {
+    flex: 1; padding: 10px 6px; border: 1px solid #d6dde8; border-radius: 10px; font-size: 14px;
+    cursor: pointer; background: #f5f7fb; color: #5a6b85; font-weight: 600; transition: .15s;
+  }
+  .tabs .tab:hover { background: #e9eef7; }
+  .tabs .tab.active { background: #4f7cff; color: #fff; border-color: #4f7cff; }
+  .tabs .tab .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 5px; background: #b8c4d8; vertical-align: middle; }
+  .tabs .tab.active .dot { background: #fff; }
+  .tabs .tab .dot.run { background: #6ee7a8; animation: blink 1s infinite; }
+  .tabs .tab.active .dot.run { background: #d7ffea; }
+  .ver { text-align: center; font-size: 11px; color: #b6bfcf; margin-top: 18px; }
+  .panel { display: none; }
+  .panel.active { display: block; }
+
+  /* 格式填写：七栏 */
+  .fillbox { margin-top: 4px; }
+  .fill-docs { font-size: 12px; color: #5a6b85; background: #f5f7fb; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; line-height: 1.7; }
+  .fill-row { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 7px; }
+  .fill-k { flex: 0 0 100px; font-size: 12.5px; color: #5a6b85; text-align: right; line-height: 32px; }
+  .fill-v {
+    flex: 1; padding: 10px 12px; border: 1px solid #d6dde8; border-radius: 8px;
+    font-size: 14px; color: #1f2733; background: #fff; font-family: inherit;
+    min-width: 0; resize: vertical; overflow: hidden; line-height: 1.75;
+    word-break: break-word;
+  }
+  .fill-v:focus { outline: none; border-color: #4f7cff; box-shadow: 0 0 0 3px rgba(79,124,255,.12); }
+  .fill-v.empty { background: #fffdf5; border-color: #f0d9a8; }
+  .fill-v.empty::placeholder { color: #c9a55c; }
+  .fill-copy {
+    flex: 0 0 auto; align-self: flex-start; padding: 7px 11px; font-size: 12.5px; border-radius: 8px;
+    border: 1px solid #d6dde8; background: #f5f7fb; color: #4f6a92; cursor: pointer;
+  }
+  .fill-copy:hover { background: #e9eef7; }
+  .fill-copy.done { background: #1e8e4e; border-color: #1e8e4e; color: #fff; }
+  .fill-acts { display: flex; gap: 8px; margin-top: 12px; }
+  .fill-acts button { padding: 9px 14px; font-size: 13px; border-radius: 9px; border: none; background: #4f7cff; color: #fff; cursor: pointer; }
+  .fill-acts button.secondary { background: #f5f7fb; border: 1px solid #d6dde8; color: #4f6a92; }
+  .fill-acts button.done { background: #1e8e4e; }
+  .fill-tip { margin-top: 10px; font-size: 12.5px; color: #a06a12; background: #fff8e8; border: 1px solid #f0dfb8; border-radius: 8px; padding: 8px 10px; line-height: 1.7; }
+  .fill-extra { margin-top: 10px; font-size: 12px; color: #7d8aa0; line-height: 1.8; word-break: break-all; }
+
+  /* ============================================================
+     温馨皮肤（纯装饰，只改外观，不动功能相关的布局与配色对比度）
+     底线：日志区保持深底浅字、输入框与按钮保持原对比度
+     ============================================================ */
+  body {
+    background:
+      radial-gradient(900px 520px at 6% -12%, #fff2df 0%, rgba(255,242,223,0) 62%),
+      radial-gradient(820px 500px at 102% -4%, #e7f6ef 0%, rgba(231,246,239,0) 58%),
+      radial-gradient(760px 520px at 50% 118%, #eef3ff 0%, rgba(238,243,255,0) 62%),
+      linear-gradient(165deg, #fffdf8 0%, #f4f7fb 100%);
+  }
+  .card {
+    position: relative; overflow: hidden; border-radius: 22px;
+    box-shadow: 0 18px 50px rgba(96,84,62,.11), 0 2px 8px rgba(96,84,62,.05);
+  }
+  .card::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 6px;
+    background: linear-gradient(90deg, #ffbe7b 0%, #ff9fb3 34%, #9be0c6 68%, #8fc4ff 100%);
+  }
+
+  /* ---- 标题区：小新 在左、奶龙 在右 ---- */
+  .hd { display: flex; align-items: flex-end; gap: 10px; margin: -4px 0 8px; }
+  .hd h1 { flex: 1; font-size: 22px; line-height: 1.35; letter-spacing: .3px; }
+  .mc { flex: none; width: 64px; height: 74px; pointer-events: none; user-select: none; }
+  .mc img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .mc-l { transform-origin: 50% 90%; animation: mcBob 3.4s ease-in-out infinite; }
+  .mc-r { transform-origin: 50% 90%; animation: mcBob 3.9s ease-in-out .5s infinite; }
+  @keyframes mcBob {
+    0%, 100% { transform: translateY(0) rotate(-1.5deg); }
+    50%      { transform: translateY(-3.5px) rotate(1.5deg); }
+  }
+  @media (prefers-reduced-motion: reduce) { .mc-l, .mc-r { animation: none; } }
+
+  .sub { margin-bottom: 22px; }
+
+  /* ---- 拖拽区：奶油底 + 暖色虚线 + 文件夹探头的小奶龙 ---- */
+  .drop { background: #fffcf5; border-color: #ecdcbf; padding-top: 18px; }
+  .drop:hover, .drop.over { border-color: #f0a862; background: #fff7e9; }
+  .drop .big { font-size: 0; line-height: 0; margin-bottom: 2px; }
+  .drop-art { height: 92px; width: auto; margin: 0 auto 8px; display: block; }
+  .drop .hint { color: #6b5f4c; }
+  .drop .path { color: #d97b32; }
+
+  /* ---- 页签：未选中转暖，选中仍是清晰的蓝（看板第一眼要认得出来） ---- */
+  .tabs .tab { background: #fdf8f0; border-color: #ecdfca; color: #6f6250; }
+  .tabs .tab:hover { background: #fff2e0; }
+  .tabs .tab.active { background: #4f7cff; border-color: #4f7cff; color: #fff; box-shadow: 0 4px 12px rgba(79,124,255,.28); }
+
+  /* ---- 状态行（原来只有 #statusText 有样式，类名是 .status-text，这里补上） ---- */
+  .status-text {
+    display: flex; align-items: center; font-size: 13px; color: #7c6c56; margin-bottom: 14px;
+  }
+
+  /* ---- 按钮：保持原色，只加一点抬起手感 ---- */
+  button { transition: background .15s, transform .12s, box-shadow .18s; }
+  button:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(60,72,100,.12); }
+  button:not(:disabled):active { transform: translateY(0); box-shadow: none; }
+
+  /* ---- 日志区：一个字都不动（深底浅字、220px 高） ---- */
+  .log { box-shadow: inset 0 0 0 1px rgba(255,255,255,.04); }
+
+  /* ---- 结果面板：暖一点点的浅绿，字色不变 ---- */
+  .result { background: #f2fbf5; }
+
+  /* ---- 页脚：两只小人在下面走 ---- */
+  .ver { display: flex; align-items: center; justify-content: center; gap: 8px; color: #b3a894; }
+  .ver .foot-mc { display: flex; align-items: flex-end; gap: 5px; }
+  .ver .mc-mini { width: 20px; height: 24px; opacity: .8; pointer-events: none; flex: none; }
+  .ver .mc-mini img { width: 100%; height: 100%; object-fit: contain; display: block; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="hd">
+    <!-- 装饰：蜡笔小新（纯 SVG，不占位、不拦点击） -->
+    <div class="mc mc-l" aria-hidden="true"><img src="data:image/png;base64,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" alt=""></div>
+    <h1>📁 合同文件整理工具</h1>
+    <!-- 装饰：奶龙（纯 SVG） -->
+    <div class="mc mc-r" aria-hidden="true"><img src="data:image/png;base64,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" alt=""></div>
+  </div>
+  <div class="sub">采购合同 · 对账单 · 发票 · 入库单 · 送货单 —— 分类整理 / 合并 / 按合同号拆分 / 付款单格式填写 · 四功能独立并行</div>
+
+  <div class="tabs" id="tabs">
+    <button class="tab active" data-mode="organize">整理<span class="dot"></span></button>
+    <button class="tab" data-mode="merge">🔗 合并<span class="dot"></span></button>
+    <button class="tab" data-mode="split">✂️ 拆分<span class="dot"></span></button>
+    <button class="tab" data-mode="form">📋 格式填写<span class="dot"></span></button>
+  </div>
+
+  <!-- 四个功能面板由 JS 动态生成，每个功能独立选文件、独立输出目录 -->
+  <div id="panels"></div>
+
+  <div class="ver"><span class="foot-mc" id="footMc"></span><span>v2026-12-08 · 整理 / 合并 / 拆分 / 格式填写 · 四功能可同时并行</span></div>
+</div>
+
+<script>
+const MODES = ['organize', 'merge', 'split', 'form'];
+const MODE_LABEL = { organize: '整理', merge: '合并', split: '拆分', form: '填写' };
+const MODE_TITLE = { organize: '✅ 整理完成', merge: '✅ 合并完成', split: '✅ 拆分完成', form: '📋 付款单' };
+const MODE_HINT = {
+  organize: '选择要整理的 zip / PDF（合同+发票+送货单+入库单混在一起也行），可多选或拖入',
+  merge: '选择要合并的多个 PDF，按下面列表顺序拼成一份并自动命名',
+  split: '选择一叠扫成一个 PDF 的合同，按顶部合同号拆成一份份',
+  form: '一次把资料都放进来：需求申请单 + 发票 + 京东单/合同，PDF、扫描件、手机截图都行'
+};
+const MODE_BTN = { organize: '开始整理', merge: '🔗 合并', split: '✂️ 拆分', form: '📋 开始填写' };
+// 格式填写要收图片(订单截图/拍照件), 其它三个只收文档
+const MODE_ACCEPT = {
+  organize: '.zip,.pdf,.xlsx,.xls,.xlsm,.docx,.doc,.pptx,.ppt,.pps',
+  merge: '.zip,.pdf,.xlsx,.xls,.xlsm,.docx,.doc,.pptx,.ppt,.pps',
+  split: '.zip,.pdf,.xlsx,.xls,.xlsm,.docx,.doc,.pptx,.ppt,.pps',
+  form: '.pdf,.png,.jpg,.jpeg,.bmp,.webp,.tif,.tiff,.zip'
+};
+
+// 每个模式一份完整独立状态：文件 / 输出路径 / 日志 / 结果 / issues
+const state = {};
+MODES.forEach(m => {
+  state[m] = { files: [], outPath: '', log: [], issues: [], rukuList: [], running: false, submitting: false, result: null, error: null };
+});
+
+// 拖拽区的装饰插画：一个小奶龙从文件夹后面探头（纯 SVG，没有任何图片依赖）
+const DRAGON_SRC = document.querySelector('.mc-r img').src;
+const DROP_ART = '<img class="drop-art" src="' + DRAGON_SRC + '" alt="">';
+
+let curMode = 'organize';
+const panelsEl = document.getElementById('panels');
+
+// ===== 动态生成四个面板 =====
+const els = {};  // els[mode] = { drop, fileInput, filelist, orderTip, outPath, btnRun, log, result, resultTitle, resultList, issueBox, issueHead, issueList, statusText }
+
+MODES.forEach(m => {
+  const panel = document.createElement('div');
+  panel.className = 'panel' + (m === 'organize' ? ' active' : '');
+  panel.dataset.mode = m;
+
+  const statusText = document.createElement('div');
+  statusText.className = 'status-text';
+  statusText.innerHTML = '<span class="status-dot idle"></span>空闲';
+
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = MODE_ACCEPT[m];
+  fileInput.multiple = true;
+  fileInput.style.display = 'none';
+
+  const drop = document.createElement('div');
+  drop.className = 'drop';
+  drop.innerHTML = '<div class="big">' + DROP_ART + '</div><div class="hint">' + MODE_HINT[m] + '</div>';
+
+  const filelist = document.createElement('div');
+  filelist.className = 'filelist';
+
+  const orderTip = document.createElement('div');
+  orderTip.className = 'tip';
+  orderTip.style.display = 'none';
+  orderTip.textContent = '合并会按上面这个顺序拼接，可用 ↑ ↓ 调整';
+
+  const outrow = document.createElement('div');
+  outrow.className = 'outrow';
+  const outLabel = document.createElement('label');
+  outLabel.textContent = '输出到：';
+  const outPath = document.createElement('input');
+  outPath.type = 'text';
+  outPath.placeholder = '留空则输出到默认目录';
+  const btnBrowse = document.createElement('button');
+  btnBrowse.className = 'secondary';
+  btnBrowse.textContent = '浏览…';
+  outrow.appendChild(outLabel);
+  outrow.appendChild(outPath);
+  outrow.appendChild(btnBrowse);
+
+  const btnWrap = document.createElement('div');
+  btnWrap.className = 'btns last';
+  const btnRun = document.createElement('button');
+  btnRun.disabled = true;
+  btnRun.textContent = MODE_BTN[m];
+  btnWrap.appendChild(btnRun);
+
+  const btnOpen = document.createElement('div');
+  btnOpen.className = 'btns last';
+  const btnOpenBtn = document.createElement('button');
+  btnOpenBtn.className = 'secondary';
+  btnOpenBtn.textContent = '打开输出文件夹';
+  btnOpen.appendChild(btnOpenBtn);
+
+  const log = document.createElement('div');
+  log.className = 'log';
+  log.textContent = '等待选择文件…';
+
+  const result = document.createElement('div');
+  result.className = 'result';
+  result.innerHTML = '<h3>' + MODE_TITLE[m] + '</h3><ul class="resultList"></ul><div class="ruku" style="display:none"><div class="ruku-h"><span>入库单编号（可复制）</span><span class="ruku-actions"><button type="button" class="rk-copyall">一键复制全部</button><button type="button" class="rk-copyall plain">仅复制编号</button></span></div><ul class="rukuList"></ul></div><div class="issues" style="display:none"><div class="ih">需要你核对</div><ul class="issueList"></ul></div>';
+
+  // 格式填写的结果区：七栏可编辑 + 逐栏复制
+  const formBox = document.createElement('div');
+  formBox.className = 'fillbox';
+  formBox.style.display = 'none';
+  result.appendChild(formBox);
+
+  panel.appendChild(statusText);
+  panel.appendChild(fileInput);
+  panel.appendChild(drop);
+  panel.appendChild(filelist);
+  panel.appendChild(orderTip);
+  panel.appendChild(outrow);
+  panel.appendChild(btnWrap);
+  panel.appendChild(btnOpen);
+  panel.appendChild(log);
+  panel.appendChild(result);
+  panelsEl.appendChild(panel);
+
+  els[m] = {
+    panel, statusText, fileInput, drop, filelist, orderTip, outPath, btnBrowse,
+    btnRun, btnOpenBtn, log, result,
+    resultTitle: result.querySelector('h3'),
+    resultList: result.querySelector('.resultList'),
+    rukuBox: result.querySelector('.ruku'),
+    rukuListEl: result.querySelector('.rukuList'),
+    rukuCopyAll: result.querySelector('.rk-copyall'),
+    rukuCopyOnly: result.querySelector('.rk-copyall.plain'),
+    issueBox: result.querySelector('.issues'),
+    issueHead: result.querySelector('.issues .ih'),
+    issueList: result.querySelector('.issues .issueList'),
+    formBox: formBox,
+  };
+
+  // 事件绑定
+  drop.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', e => { setFiles(m, e.target.files); fileInput.value = ''; });
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => {
+    e.preventDefault(); drop.classList.remove('over');
+    if (e.dataTransfer.files.length) setFiles(m, e.dataTransfer.files);
+  });
+  btnBrowse.addEventListener('click', async () => {
+    // 调后端 /choose_folder，后端用 Win32 原生 SHBrowseForFolder 弹系统文件夹选择框
+    btnBrowse.textContent = '选择中…';
+    btnBrowse.disabled = true;
+    try {
+      const r = await fetch('/choose_folder');
+      const d = await r.json();
+      if (d.path) {
+        outPath.value = d.path;
+        state[m].outPath = d.path;
+      } else {
+        outPath.placeholder = '没选到？直接把路径粘贴到此处（或留空用默认目录）';
+        outPath.focus();
+      }
+    } catch (e) {
+      outPath.placeholder = '弹窗失败？直接把路径粘贴到此处（或留空用默认目录）';
+      outPath.focus();
+    } finally {
+      btnBrowse.textContent = '浏览…';
+      btnBrowse.disabled = false;
+    }
+  });
+  outPath.addEventListener('input', () => { state[m].outPath = outPath.value; });
+  btnRun.addEventListener('click', () => doRun(m));
+  btnOpenBtn.addEventListener('click', () => fetch('/open_output?mode=' + m));
+});
+
+// 页脚的两个小人：直接克隆标题旁的插画缩小，省得重复写一遍 SVG
+(function () {
+  const foot = document.getElementById('footMc');
+  if (!foot) return;
+  document.querySelectorAll('.hd .mc').forEach(m => {
+    const c = m.cloneNode(true);
+    c.className = 'mc-mini';
+    c.removeAttribute('style');
+    foot.appendChild(c);
+  });
+})();
+
+// ===== 渲染逻辑 =====
+function setBusy(mode) {
+  const el = els[mode];
+  const st = state[mode];
+  el.btnRun.disabled = st.running || st.submitting || !st.files.length;
+}
+
+function renderFiles(mode) {
+  const el = els[mode];
+  const st = state[mode];
+  el.filelist.innerHTML = '';
+  if (!st.files.length) { setBusy(mode); return; }
+  st.files.forEach((f, idx) => {
+    const item = document.createElement('div');
+    item.className = 'item';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = (idx + 1) + '. 📄 ' + f.name;
+
+    const up = document.createElement('button');
+    up.className = 'mov';
+    up.textContent = '↑';
+    up.disabled = idx === 0;
+    up.addEventListener('click', () => { [st.files[idx-1], st.files[idx]] = [st.files[idx], st.files[idx-1]]; renderFiles(mode); });
+
+    const down = document.createElement('button');
+    down.className = 'mov';
+    down.textContent = '↓';
+    down.disabled = idx === st.files.length - 1;
+    down.addEventListener('click', () => { [st.files[idx+1], st.files[idx]] = [st.files[idx], st.files[idx+1]]; renderFiles(mode); });
+
+    const del = document.createElement('button');
+    del.className = 'del';
+    del.textContent = '删除';
+    del.addEventListener('click', () => { st.files.splice(idx, 1); renderFiles(mode); });
+
+    item.appendChild(name);
+    item.appendChild(up);
+    item.appendChild(down);
+    item.appendChild(del);
+    el.filelist.appendChild(item);
+  });
+  el.orderTip.style.display = (mode === 'merge' && st.files.length > 1) ? 'block' : 'none';
+  setBusy(mode);
+}
+
+function setFiles(mode, list) {
+  state[mode].files = Array.from(list);
+  renderFiles(mode);
+}
+
+function setStatus(mode, txt, cls) {
+  els[mode].statusText.innerHTML = `<span class="status-dot ${cls}"></span>${txt}`;
+}
+
+function appendLog(mode, text, cls) {
+  const line = document.createElement('div');
+  line.className = cls || '';
+  line.textContent = text;
+  els[mode].log.appendChild(line);
+  els[mode].log.scrollTop = els[mode].log.scrollHeight;
+}
+
+function clsFor(t) {
+  if (t.includes('⚠') || t.includes('未分类') || t.includes('未命名') || t.includes('💀')) return 'warn';
+  if (t.includes('完成') || t.includes('→')) return 'ok';
+  if (t.includes('Error') || t.includes('Traceback') || t.includes('失败')) return 'err';
+  return '';
+}
+
+async function doRun(mode) {
+  const st = state[mode];
+  const el = els[mode];
+  if (!st.files.length) return;
+  st.submitting = true;
+  setBusy(mode);
+  el.result.style.display = 'none';
+  el.log.innerHTML = '';
+  setStatus(mode, '上传中…', 'run');
+  appendLog(mode, '上传 ' + st.files.length + ' 个文件…');
+
+  for (let i = 0; i < st.files.length; i++) {
+    const f = st.files[i];
+    appendLog(mode, '  ↑ ' + f.name);
+    try {
+      // 二进制流上传：直接传 file 对象，不走 base64，大文件(几十 MB)也能稳传
+      const resp = await fetch('/upload_bin?name=' + encodeURIComponent(f.name) +
+        '&first=' + (i === 0 ? '1' : '0') + '&mode=' + encodeURIComponent(mode), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: f
+      });
+      if (!resp.ok) { appendLog(mode, '  上传失败: ' + f.name, 'err'); st.submitting = false; setBusy(mode); return; }
+    } catch (e) {
+      appendLog(mode, '  上传出错: ' + f.name + ' ' + e, 'err');
+      st.submitting = false;
+      setBusy(mode);
+      return;
+    }
+  }
+
+  appendLog(mode, '上传完成，开始处理…');
+  setStatus(mode, MODE_LABEL[mode] + '中…', 'run');
+  await fetch('/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ output: st.outPath, mode: mode, order: st.files.map(f => f.name) })
+  });
+  st.submitting = false;
+  setBusy(mode);
+}
+
+function showResult(mode) {
+  return fetch('/preview?mode=' + mode).then(r => r.json()).then(r => {
+    const el = els[mode];
+    el.resultTitle.textContent = MODE_TITLE[mode];
+    el.resultList.innerHTML = '';
+
+    // 格式填写不产出文件, 结果就是那两个框
+    if (mode === 'form') {
+      el.resultList.style.display = 'none';
+      el.rukuBox.style.display = 'none';
+      el.issueBox.style.display = 'none';
+      // 必须先显示再渲染: 隐藏状态下 scrollHeight 都是 0, 文本框高度会算成 0,
+      // 文字就被裁成一条缝
+      el.result.style.display = 'block';
+      renderForm(mode);
+      return;
+    }
+
+    if (r.files.length === 0) {
+      el.resultList.innerHTML = '<li>（无结果文件）</li>';
+    }
+    r.files.forEach(f => {
+      const li = document.createElement('li');
+      li.textContent = '📄 ' + f;
+      el.resultList.appendChild(li);
+    });
+    el.result.style.display = 'block';
+    renderRuku(mode);
+    renderIssues(mode);
+  });
+}
+
+// 渲染「入库单编号清单」（整理模式）：每条显示供应商、入库单号、采购订单号，各带复制按钮
+function renderRuku(mode) {
+  const el = els[mode];
+  const box = el.rukuBox;
+  const ul = el.rukuListEl;
+  ul.innerHTML = '';
+  if (mode !== 'organize') { box.style.display = 'none'; return; }
+
+  const items = state[mode].rukuList || [];
+  if (!items.length) { box.style.display = 'none'; return; }
+
+  box.style.display = 'block';
+  items.forEach(it => {
+    const li = document.createElement('li');
+    const sup = document.createElement('span');
+    sup.className = 'rk-supplier';
+    sup.textContent = it.supplier || '';
+    li.appendChild(sup);
+
+    // 入库单号
+    li.appendChild(buildRukuField('入库单号', it.ruku_no));
+    // 采购订单号
+    li.appendChild(buildRukuField('采购订单号', it.po_no));
+
+    ul.appendChild(li);
+  });
+
+  // 一键复制全部（表格友好：制表符分隔，粘进 Excel 即三列）
+  el.rukuCopyAll.onclick = () => {
+    const rows = items.map(it => [it.supplier || '', it.ruku_no || '', it.po_no || ''].join('\t'));
+    copyText(rows.join('\n'), el.rukuCopyAll);
+  };
+  // 仅复制编号（入库单号 + 采购订单号，每行一个，方便批量查询）
+  el.rukuCopyOnly.onclick = () => {
+    const nums = [];
+    items.forEach(it => { if (it.ruku_no) nums.push(it.ruku_no); if (it.po_no) nums.push(it.po_no); });
+    copyText(nums.join('\n'), el.rukuCopyOnly);
+  };
+}
+
+function buildRukuField(label, value) {
+  const field = document.createElement('div');
+  field.className = 'rk-field';
+  const lb = document.createElement('span');
+  lb.className = 'rk-label';
+  lb.textContent = label;
+  field.appendChild(lb);
+
+  const val = document.createElement('span');
+  val.className = 'rk-val' + (value ? '' : ' empty');
+  val.textContent = value || '未识别';
+  field.appendChild(val);
+
+  if (value) {
+    const btn = document.createElement('button');
+    btn.className = 'rk-copy';
+    btn.textContent = '复制';
+    btn.addEventListener('click', () => copyText(value, btn));
+    field.appendChild(btn);
+  }
+  return field;
+}
+
+function copyText(text, btn) {
+  const done = () => {
+    const old = btn.textContent;
+    btn.textContent = '已复制';
+    btn.classList.add('done');
+    setTimeout(() => { btn.textContent = old; btn.classList.remove('done'); }, 1200);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  } else {
+    fallbackCopy(text, done);
+  }
+}
+
+function fallbackCopy(text, done) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    document.execCommand('copy');
+    done();
+  } catch (e) {}
+  document.body.removeChild(ta);
+}
+
+function renderIssues(mode) {
+  const el = els[mode];
+  const box = el.issueBox;
+  const head = el.issueHead;
+  const ul = el.issueList;
+  ul.innerHTML = '';
+  if (mode !== 'split') { box.style.display = 'none'; return; }
+
+  const groups = state[mode].issues || [];
+  const items = [];
+  groups.forEach(g => (g.items || []).forEach(it => {
+    items.push({ file: g.file, level: it.level || 'info', text: it.text });
+  }));
+
+  if (!items.length) {
+    if (!groups.length) { box.style.display = 'none'; return; }
+    box.style.display = 'block';
+    box.className = 'issues clean';
+    head.textContent = '✓ 每份都读到了完整合同号，没有需要核对的';
+    return;
+  }
+
+  const warns = items.filter(i => i.level === 'warn').length;
+  box.style.display = 'block';
+  box.className = 'issues';
+  head.textContent = warns
+    ? `⚠ ${items.length} 处要你看一眼（其中 ${warns} 处可能读错）`
+    : `ℹ ${items.length} 处没读到合同号，只能给序号`;
+
+  const multi = groups.length > 1;
+  items.forEach(it => {
+    const li = document.createElement('li');
+    li.className = it.level;
+    if (multi) {
+      const fn = document.createElement('span');
+      fn.className = 'fn';
+      fn.textContent = it.file;
+      li.appendChild(fn);
+    }
+    li.appendChild(document.createTextNode(it.text));
+    ul.appendChild(li);
+  });
+}
+
+// ===== 格式填写：七栏可编辑 + 逐栏复制 =====
+function renderForm(mode) {
+  const el = els[mode];
+  const data = state[mode].form;
+  const box = el.formBox;
+  box.innerHTML = '';
+  box.style.display = 'block';
+
+  if (!data || !data.rows || !data.rows.length) {
+    box.innerHTML = '<div class="fill-tip">没取到数据。确认上传的资料里有「发票」和「需求申请单」。</div>';
+    return;
+  }
+
+  if (data.docs && data.docs.length) {
+    const d = document.createElement('div');
+    d.className = 'fill-docs';
+    d.innerHTML = '<b>识别到：</b>' + data.docs.map(x => x.file + ' → ' + x.label).join('　·　');
+    box.appendChild(d);
+  }
+
+  const inputs = [];
+  data.rows.forEach(row => {
+    const r = document.createElement('div');
+    r.className = 'fill-row';
+
+    const k = document.createElement('span');
+    k.className = 'fill-k';
+    k.textContent = row.k;
+
+    // 用 textarea 而不是 input: 付款事由是好几行, input 只能看到一截
+    const inp = document.createElement('textarea');
+    inp.className = 'fill-v' + (row.v ? '' : ' empty');
+    inp.rows = 1;
+    inp.value = row.v || '';
+    inp.placeholder = row.v ? '' : '资料里没有，手动填';
+    inp.title = row.v || '';
+    const fit = () => {
+      inp.style.height = 'auto';
+      const h = inp.scrollHeight;
+      // 不限制最大高度: 裁着看难受, 内容多长就铺多长, 整页往下滚
+      inp.style.height = Math.max(h || 0, 44) + 'px';
+    };
+    inp.addEventListener('input', () => {
+      inp.classList.toggle('empty', !inp.value.trim());
+      fit();
+    });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
+    inp.__fit = fit;          // 面板从隐藏切回可见时, 要重新算一次高度
+    setTimeout(fit, 0);
+
+    const b = document.createElement('button');
+    b.className = 'fill-copy';
+    b.textContent = '复制';
+    b.addEventListener('click', () => copyText(inp.value, b));
+
+    r.appendChild(k);
+    r.appendChild(inp);
+    r.appendChild(b);
+    box.appendChild(r);
+    inputs.push({ k: row.k, inp: inp });
+  });
+
+  const acts = document.createElement('div');
+  acts.className = 'fill-acts';
+  const b1 = document.createElement('button');
+  b1.textContent = '复制主题';
+  b1.addEventListener('click', () => {
+    const t = inputs.find(x => x.k === '主题');
+    copyText(t ? t.inp.value : '', b1);
+  });
+  const b2 = document.createElement('button');
+  b2.className = 'secondary';
+  b2.textContent = '复制付款事由';
+  b2.addEventListener('click', () => {
+    const t = inputs.find(x => x.k === '付款事由');
+    copyText(t ? t.inp.value : '', b2);
+  });
+  acts.appendChild(b1);
+  acts.appendChild(b2);
+  box.appendChild(acts);
+
+  // 核对用：这几个值没进费控, 但填的时候常要瞄一眼
+  if (data.extra && data.extra.length) {
+    const e = document.createElement('div');
+    e.className = 'fill-extra';
+    e.textContent = '核对用：' + data.extra.map(x => x.k + ' ' + (x.v || '—')).join('　·　');
+    box.appendChild(e);
+  }
+
+  if (data.notes && data.notes.length) {
+    const n = document.createElement('div');
+    n.className = 'fill-tip';
+    n.textContent = data.notes.join('；');
+    box.appendChild(n);
+  }
+
+  // 兜一次: 有些时候渲染时容器尺寸还没定下来
+  setTimeout(() => refitForm(mode), 60);
+}
+
+// 面板隐藏时 textarea 的 scrollHeight 恒为 0, 高度会算成最小值把文字裁掉。
+// 切到这个页签 / 窗口尺寸变化时, 重新算一遍。
+function refitForm(mode) {
+  const el = els[mode];
+  if (!el || !el.formBox) return;
+  el.formBox.querySelectorAll('textarea.fill-v').forEach(ta => {
+    if (ta.__fit) ta.__fit();
+  });
+}
+
+// ===== Tab 切换 =====
+function switchTab(mode) {
+  curMode = mode;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.mode === mode));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.dataset.mode === mode));
+  if (mode === 'form') {
+    setTimeout(() => refitForm('form'), 0);
+  }
+}
+
+window.addEventListener('resize', () => refitForm('form'));
+
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => switchTab(tab.dataset.mode));
+});
+
+// ===== 全局轮询：刷新各面板状态 =====
+function updateTabDots(all) {
+  document.querySelectorAll('.tab').forEach(tab => {
+    const m = tab.dataset.mode;
+    const dot = tab.querySelector('.dot');
+    const t = all && all[m];
+    dot.className = t && t.running ? 'dot run' : 'dot';
+  });
+}
+
+function globalPoll() {
+  setInterval(async () => {
+    try {
+      const all = await (await fetch('/status')).json();
+      updateTabDots(all);
+      MODES.forEach(m => {
+        const t = all[m];
+        if (!t) return;
+        state[m].running = t.running;
+        state[m].error = t.error;
+        state[m].result = t.result;
+        state[m].log = t.log || [];
+        state[m].issues = t.issues || [];
+        state[m].rukuList = t.ruku_list || [];
+        state[m].form = t.form || null;
+
+        const el = els[m];
+        const cur = state[m].log;
+        // 重绘日志
+        el.log.innerHTML = '';
+        if (cur.length) {
+          cur.forEach(x => appendLog(m, x, clsFor(x)));
+        } else {
+          el.log.textContent = '等待选择文件…';
+        }
+        // 状态点 + 结果面板
+        if (state[m].running) {
+          setStatus(m, MODE_LABEL[m] + '中…', 'run');
+          el.result.style.display = 'none';
+        } else if (state[m].error) {
+          setStatus(m, '出错', 'idle');
+        } else if (state[m].result === '完成') {
+          setStatus(m, '完成', 'idle');
+          if (el.result.style.display !== 'block') showResult(m);
+        } else {
+          setStatus(m, '空闲', 'idle');
+        }
+        setBusy(m);
+      });
+    } catch (e) {}
+  }, 500);
+}
+
+globalPoll();
+</script>
+</body>
+</html>

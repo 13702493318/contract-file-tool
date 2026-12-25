@@ -577,7 +577,7 @@ def _reocr_line_code(doc, idx, line, tmpdir, tag, kind, unit=None):
                     continue
                 zoom = max(1.0, float(tw) / (clip.width or 1.0))
                 pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=clip)
-                p = os.path.join(tmpdir, tag.replace(".png", "_%d.png" % ti))
+                p = os.path.join(tmpdir, os.path.splitext(tag)[0] + "_%d.png" % ti)
                 pix.save(p)
                 t, _ = _ps_ocr(p)
                 c = _pick_code([t, str(line.get("t", ""))], kind)
@@ -602,24 +602,124 @@ def _loose_ruku(text):
                 return code
     return None
 
-def _ocr_ruku_blocks(doc, idx, angle, tmpdir):
-    """一页上可能印了多套入库单(上下排、左右并排都有, 如 2x2 共 4 张),
-    这里按「套」拆开再认, 每套各得一个入库单号 + 采购订单号.
+def _reocr_anchor_img(img_path, line, tmpdir, tag, kind):
+    """从已转正的整页图里裁出单个编号行放大重认(旋转页也适用).
+    返回结构合法的编号, 失败返回 None."""
+    im = None
+    try:
+        from PIL import Image as _IMG
+        im = _IMG.open(img_path)
+        W, H = im.size
+        x = float(line.get("x", 0)); y = float(line.get("y", 0))
+        w = float(line.get("w", 0)); h = float(line.get("h", 0))
+        if w <= 0 or h <= 0:
+            return None
+        k = W / 3000.0
+        # 和旧单行重认一样的(留白, 目标宽度)组合: 留白/宽度会影响 OCR 切分,
+        # 实测 20/16/2400 能把被读成 "CGDDIOO" 的 RD 正确恢复
+        for ti, (px, py, tw) in enumerate(((20, 16, 2400), (12, 10, 2400),
+                                           (32, 24, 2600), (20, 16, 2200))):
+            try:
+                padx = max(4.0, px * k)
+                pady = max(2.0, py * k)
+                x0 = max(0, int(x - padx)); x1 = min(W, int(x + w + padx))
+                y0 = max(0, int(y - pady)); y1 = min(H, int(y + h + pady))
+                if x1 - x0 < 8 or y1 - y0 < 8:
+                    continue
+                crop = im.crop((x0, y0, x1, y1))
+                zoom = max(1.0, float(tw) / float(crop.width))
+                if zoom > 1.01:
+                    crop = crop.resize((max(1, int(crop.width * zoom)),
+                                        max(1, int(crop.height * zoom))), _IMG.LANCZOS)
+                p = os.path.join(tmpdir, "%s_%d.png" % (tag, ti))
+                crop.save(p); crop.close()
+                t, _ = _ps_ocr(p)
+                c = _pick_code([t, str(line.get("t", ""))], kind)
+                if c and _normalize_code(c, kind)[1]:
+                    return c
+            except Exception:
+                continue
+        return None
+    except Exception:
+        return None
+    finally:
+        if im is not None:
+            try:
+                im.close()
+            except Exception:
+                pass
 
-    做法:
-      1) 整页渲染 ~3000px 宽 → ocr_words.ps1 取每行坐标;
-      2) 找含 CGDD(采购订单号) / CGRK(入库单号) 的行 → 按 y 分行(左右并排算同一行)
-         → 行内把「采购订单号」和它右边最近的「入库单号」配成一套;
-      3) 每套只裁自己那一栏的横带 → 所有横带竖着拼成一张图 → 只做一次带坐标 OCR
-         → 按 y 归回各套 → 各取编号;
-      4) 某套编号结构不合法(比如字母段 RD 被漏掉)才把那一行放大重认一次.
-    正常页只多 1 次 OCR, 不随套数增加.
+
+def _reocr_band_code(img_path, cy, half, anchor_x, tmpdir, tag, kind):
+    """整页行级 OCR 漏认了某一行的一个编号时, 从转正后的整页图里裁出
+    该行所在的窄横带放大重认; 有多个同前缀候选时取离 anchor_x 最近的那个."""
+    im = None
+    try:
+        from PIL import Image as _IMG
+        im = _IMG.open(img_path)
+        W, H = im.size
+        y0 = max(0, int(cy - half)); y1 = min(H, int(cy + half))
+        if y1 - y0 < 8:
+            return None
+        prefix = "CGRK" if kind == "ruku" else "CGDD"
+        for si, sc in enumerate((1.6, 1.0, 2.2)):
+            try:
+                band = im.crop((0, y0, W, y1))
+                if sc != 1.0:
+                    band = band.resize((max(1, int(band.width * sc)),
+                                        max(1, int(band.height * sc))), _IMG.LANCZOS)
+                p = os.path.join(tmpdir, "%s_s%d.png" % (tag, si))
+                band.save(p); band.close()
+                lines = _ps_ocr_words(p)
+                cands = []
+                for ln in lines:
+                    t = str(ln.get("t", ""))
+                    c = None
+                    if kind == "ruku" and "CG" in re.sub(r"\s+", "", t).upper():
+                        c = _loose_ruku(t)
+                    if not c:
+                        c = _pick_code([t], kind)
+                    if c and _normalize_code(c, kind)[1]:
+                        cx = (ln.get("x", 0) + ln.get("w", 0) / 2.0) / sc
+                        # 离预测列太远的候选是隔壁那一套/邻栏, 宁可不要也不能串号
+                        if abs(cx - anchor_x) <= 0.25 * W:
+                            cands.append((abs(cx - anchor_x), c))
+                if cands:
+                    cands.sort()
+                    return cands[0][1]
+                # 带里只有一整句/行被并在一起时, 再按全文兜底
+                whole = " ".join(str(ln.get("t", "")) for ln in lines)
+                c = _pick_code([whole], kind)
+                if c and _normalize_code(c, kind)[1]:
+                    return c
+            except Exception:
+                continue
+        return None
+    except Exception:
+        return None
+    finally:
+        if im is not None:
+            try:
+                im.close()
+            except Exception:
+                pass
+
+
+def _ocr_ruku_blocks(doc, idx, angle, tmpdir):
+    """一页多套入库单(2x2 表单、竖排、旋转页, 以及密排多行列表)按套提取编号.
+
+    页面先按 3000px 宽渲染 → 有旋转就转正 → 带坐标 OCR:
+      1) 找出含 CGRK / CGDD 的行, 按 y 聚成「行」——容差按字号(0.75*h),
+         不能用大容差, 否则密排表格相邻几行会被并成一行;
+      2) 行内把 CGRK 与 CGDD 按最近距离配对(不限左右: 采购单号可能在左也可能在右);
+      3) 每行编号若页级 OCR 结构不合法, 直接从转正后的整页图裁该行放大重认
+         (旋转页也能重认, 不依赖 PDF 坐标映射);
+      4) 不再整条带拼图重 OCR, 避免密排表格裁带罩进邻行串号, 也更快.
     返回 [{ruku_no, po_no}, ...], 按页面从上到下、从左到右; 找不到编号行时返回 []."""
+    im = None
     try:
         page = doc[idx]
         r = page.rect
-        # 固定按 3000px 宽渲染: 超物理尺寸的大页(如 6498pt 宽)如果 max(1.0, …)
-        # 会被顶到 6498px, OCR 慢一大截; 3000px 足够定位, 坏了的那行再单独放大重认
         zoom = 3000.0 / (r.width or 1.0)
         pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom))
         p = os.path.join(tmpdir, "lines_pg%d.png" % idx)
@@ -628,14 +728,14 @@ def _ocr_ruku_blocks(doc, idx, angle, tmpdir):
         im = _IMG.open(p)
         im.load()
         if angle % 360:
-            im = im.rotate(angle, expand=True)
+            im2 = im.rotate(angle, expand=True)
+            im.close()
+            im = im2
             im.save(p)
         W, H = im.size
         k = W / 3000.0
-        unit = (r.width or 1.0) / float(W)    # OCR 图上的像素 -> 页面坐标(点)
         lines = _ps_ocr_words(p)
         if not lines:
-            im.close()
             return []
 
         def _flat(s):
@@ -647,123 +747,106 @@ def _ocr_ruku_blocks(doc, idx, angle, tmpdir):
         def _cx(ln):
             return ln.get("x", 0) + ln.get("w", 0) / 2.0
 
-        pos = [ln for ln in lines if "CGDD" in _flat(ln.get("t"))]
-        rus = [ln for ln in lines if "CGRK" in _flat(ln.get("t"))]
-        if not pos and not rus:
-            im.close()
+        anchors = []
+        for ln in lines:
+            t = _flat(ln.get("t"))
+            if "CGRK" in t:
+                anchors.append({"kind": "ruku", "ln": ln})
+            if "CGDD" in t:
+                anchors.append({"kind": "po", "ln": ln})
+        if not anchors:
             return []
 
-        rows = []
-        for ln in sorted(pos + rus, key=_cy):
-            for row in rows:
-                if abs(_cy(ln) - row["cy"]) <= max(140 * k, 3.0 * ln.get("h", 30)):
-                    row["items"].append(ln)
-                    break
-            else:
-                rows.append({"cy": _cy(ln), "items": [ln]})
+        anchors.sort(key=lambda a: _cy(a["ln"]))
+        hs = sorted(float(a["ln"].get("h", 0) or 0) for a in anchors)
+        mh = hs[len(hs) // 2] or 30.0
+        pos = [a for a in anchors if a["kind"] == "po"]
+        rus = [a for a in anchors if a["kind"] == "ruku"]
 
+        # 全局配对: 表单类(2x2)里 CGDD 和 CGRK 常是上下两行、左右错开,
+        # 密排列表里则是同一行的左右两列. 用 |dx|+|dy| 取最近的一对,
+        # 两种版式都能正确配上, 不需要先按行聚类(行容差顾此失彼).
+        pairs = []
+        for i, a in enumerate(pos):
+            for j, b in enumerate(rus):
+                dx = abs(_cx(a["ln"]) - _cx(b["ln"]))
+                dy = abs(_cy(a["ln"]) - _cy(b["ln"]))
+                pairs.append((dx + dy, i, j))
+        pairs.sort()
+        used_p, used_r = set(), set()
         blocks = []
-        for r_i, row in enumerate(rows):
-            rpos = sorted([x for x in row["items"] if "CGDD" in _flat(x.get("t"))], key=_cx)
-            rrus = sorted([x for x in row["items"] if "CGRK" in _flat(x.get("t"))], key=_cx)
-            pairs = []
-            for i, a in enumerate(rpos):
-                for j, b in enumerate(rrus):
-                    if _cx(b) > _cx(a):
-                        pairs.append((_cx(b) - _cx(a), i, j))
-            pairs.sort()
-            used_p, used_r = set(), set()
-            rb = []
-            for _d, i, j in pairs:
-                if i in used_p or j in used_r:
-                    continue
-                rb.append({"po": rpos[i], "ru": rrus[j]})
-                used_p.add(i); used_r.add(j)
-            for i, a in enumerate(rpos):
-                if i not in used_p:
-                    rb.append({"po": a, "ru": None})
-            for j, b in enumerate(rrus):
-                if j not in used_r:
-                    rb.append({"po": None, "ru": b})
-            rb.sort(key=lambda b: min(x.get("x", 0) for x in (b["po"], b["ru"]) if x))
-            for b in rb:
-                b["row"] = r_i
-            blocks.extend(rb)
+        for _c, i, j in pairs:
+            if i in used_p or j in used_r:
+                continue
+            blocks.append({"po": pos[i]["ln"], "ru": rus[j]["ln"]})
+            used_p.add(i); used_r.add(j)
+        for i, a in enumerate(pos):
+            if i not in used_p:
+                blocks.append({"po": a["ln"], "ru": None})
+        for j, b in enumerate(rus):
+            if j not in used_r:
+                blocks.append({"po": None, "ru": b["ln"]})
+        blocks.sort(key=lambda b: (min(x.get("y", 0) for x in (b["po"], b["ru"]) if x),
+                                   min(x.get("x", 0) for x in (b["po"], b["ru"]) if x)))
 
-        crops = []
-        for b in blocks:
-            mem = [x for x in (b.get("po"), b.get("ru")) if x]
-            x0 = min(x["x"] for x in mem) - 40 * k
-            x1 = max(x["x"] + x["w"] for x in mem) + 40 * k
-            y0 = min(x["y"] for x in mem) - 110 * k
-            y1 = max(x["y"] + x["h"] for x in mem) + 60 * k
-            if len(mem) == 1:
-                # 缺一个编号时, 把横带往空的那侧扩到相邻那一套(或页边), 罩住漏认的那行
-                same = [bb for bb in blocks if bb["row"] == b["row"]]
-                same.sort(key=lambda bb: min(x.get("x", 0) for x in (bb["po"], bb["ru"]) if x))
-                myleft = min(x.get("x", 0) for x in mem)
-                nxt = [bb for bb in same
-                       if min(x.get("x", 0) for x in (bb["po"], bb["ru"]) if x) > myleft]
-                if nxt:
-                    x1 = min(x1, min(x.get("x", 0) for x in (nxt[0]["po"], nxt[0]["ru"]) if x) - 5)
-                else:
-                    x1 = max(x1, W)
-                if not any(bb is not b and
-                           min(x.get("x", 0) for x in (bb["po"], bb["ru"]) if x) < myleft
-                           for bb in same):
-                    x0 = min(x0, 0)
-            x0 = max(0, int(x0)); x1 = min(W, int(x1))
-            y0 = max(0, int(y0)); y1 = min(H, int(y1))
-            crops.append((x0, y0, x1, y1))
+        # 本页「入库单号相对采购订单号」的常规偏移(表单: 上/下一行; 列表: 同行左右列),
+        # 用来预测某侧整行漏认时编号大概在哪; 窄带高度只盖一行字, 不罩到邻行.
+        offs = [(_cx(b["ru"]) - _cx(b["po"]), _cy(b["ru"]) - _cy(b["po"]))
+                for b in blocks if b.get("po") and b.get("ru")]
+        if offs:
+            mdx = sorted(o[0] for o in offs)[len(offs) // 2]
+            mdy = sorted(o[1] for o in offs)[len(offs) // 2]
+        else:
+            mdx = mdy = 0.0
+        half = max(0.75 * mh, 8.0 * k)
 
-        gap = int(60 * k)
-        parts = [im.crop(box) for box in crops]
-        total_h = sum(c.height for c in parts) + gap * (len(parts) + 1)
-        canvas = _IMG.new("RGB", (W, total_h), (255, 255, 255))
-        spans = []
-        yy = gap
-        for c in parts:
-            canvas.paste(c, (0, yy))
-            spans.append((yy, yy + c.height))
-            yy += c.height + gap
-        combo = os.path.join(tmpdir, "combo_pg%d.png" % idx)
-        canvas.save(combo)
-        im.close()
-        canvas.close()
+        def _anchor_code(a, tag):
+            kind = a["kind"]
+            ln = a["ln"]
+            t = str(ln.get("t", ""))
+            c = None
+            if kind == "ruku":
+                c = _loose_ruku(t)
+            if not c:
+                c = _pick_code([t], kind)
+            if c and _normalize_code(c, kind)[1]:
+                return c
+            if angle % 360 == 0:
+                # 未旋转页沿用原来的 PDF 裁片重认: 直接按页面坐标高倍渲染, 比
+                # 从 3000px 整页图二次放大更清晰(实验里能恢复被读坏的 RD)
+                c2 = _reocr_line_code(doc, idx, ln, tmpdir, tag, kind,
+                                      unit=(r.width or 1.0) / 3000.0)
+                if c2:
+                    return c2
+            c2 = _reocr_anchor_img(p, ln, tmpdir, tag, kind)
+            if c2:
+                return c2
+            return c or ""
 
-        clines = _ps_ocr_words(combo)
         items = []
         for bi, b in enumerate(blocks):
-            s0, s1 = spans[bi]
-            blk = [str(ln.get("t", "")) for ln in clines
-                   if s0 - 2 <= ln.get("y", 0) + ln.get("h", 0) / 2.0 <= s1 + 2]
-            btext = "\n".join(blk)
-            cand_r = [btext] + ([str(b["ru"]["t"])] if b.get("ru") else [])
-            cand_p = [btext] + ([str(b["po"]["t"])] if b.get("po") else [])
-            ruku = _pick_code(cand_r, "ruku")
-            po = _pick_code(cand_p, "po")
-            bad_r = (not ruku) or (not _normalize_code(ruku, "ruku")[1])
-            bad_p = (not po) or (not _normalize_code(po, "po")[1])
-            if bad_r:
-                lc = _loose_ruku(btext)
-                if lc:
-                    ruku = lc
-                    bad_r = False
-            if bad_r and angle % 360 == 0 and b.get("ru"):
-                c2 = _reocr_line_code(doc, idx, b["ru"], tmpdir,
-                                      "hi_r_%d_%d.png" % (idx, bi), "ruku", unit=unit)
-                if c2:
-                    ruku = c2
-            if bad_p and angle % 360 == 0 and b.get("po"):
-                c2 = _reocr_line_code(doc, idx, b["po"], tmpdir,
-                                      "hi_p_%d_%d.png" % (idx, bi), "po", unit=unit)
-                if c2:
-                    po = c2
+            ruku = _anchor_code({"kind": "ruku", "ln": b["ru"]}, "hi_r_%d_%d" % (idx, bi)) if b.get("ru") else ""
+            po = _anchor_code({"kind": "po", "ln": b["po"]}, "hi_p_%d_%d" % (idx, bi)) if b.get("po") else ""
+            # 一侧编号整行都没被 OCR 检出 → 按本页偏移预测位置, 裁窄横带单独放大补认
+            if not ruku and b.get("po"):
+                ruku = _reocr_band_code(p, _cy(b["po"]) + mdy, half, _cx(b["po"]) + mdx,
+                                        tmpdir, "bd_r_%d_%d" % (idx, bi), "ruku") or ""
+            if not po and b.get("ru"):
+                po = _reocr_band_code(p, _cy(b["ru"]) - mdy, half, _cx(b["ru"]) - mdx,
+                                      tmpdir, "bd_p_%d_%d" % (idx, bi), "po") or ""
             if ruku or po:
                 items.append({"ruku_no": ruku or "", "po_no": po or ""})
         return items
     except Exception:
         return []
+    finally:
+        if im is not None:
+            try:
+                im.close()
+            except Exception:
+                pass
+
+
 def extract_ruku_no(text, band_text=None):
     """从入库单 OCR 文本里提取「入库单号」(单据自身编号).
 

@@ -146,6 +146,11 @@ def find_value(rows, labels, max_dist=None, min_sim=0.75):
     """
     labels = sorted(labels, key=len, reverse=True)
     pairs = [(lb, _lbl_norm(lb)) for lb in labels]
+
+    def _out(v):
+        # 值前面偶尔粘着 OCR 分出来的冒号(如 "：深圳xx公司"), 填表时去掉
+        return _clean_cn(v).lstrip(":： ").strip()
+
     for r in rows:
         items = r["items"]
         for i, it in enumerate(items):
@@ -170,9 +175,16 @@ def find_value(rows, labels, max_dist=None, min_sim=0.75):
                 if len(t_ns) > len(nlb) + 1:
                     for sep in ("：", ":"):
                         if sep in t:
-                            v = _clean_cn(t.split(sep, 1)[1])
+                            v = _out(t.split(sep, 1)[1])
                             if v and re.sub(r"\s", "", v) not in JUNK_VALUE:
                                 return v
+                    # OCR 把标签和值并成一格且没有冒号: 「单据编号 ZCCGSQ...」
+                    # 只认标签在格首的情况, 防止短标签(部门/户名)误吃别的字段
+                    tf = re.sub(r"\s+", "", t)
+                    if tf.startswith(lb) and len(tf) > len(lb):
+                        v = _out(tf[len(lb):])
+                        if v and re.sub(r"\s", "", v) not in JUNK_VALUE:
+                            return v
                 # 2) 标签是独立一格, 值在它右边
                 for nxt in items[i + 1:]:
                     gap = nxt["x"] - (it["x"] + it["w"])
@@ -180,7 +192,7 @@ def find_value(rows, labels, max_dist=None, min_sim=0.75):
                         continue
                     if max_dist is not None and gap > max_dist:
                         break
-                    v = _clean_cn(nxt["t"])
+                    v = _out(nxt["t"])
                     nv = _lbl_norm(v)
                     if not v or nv == nlb:
                         continue
@@ -893,7 +905,8 @@ def parse_jd(pages):
     if m:
         out["order_no"] = m.group(1)
     out["payer"] = find_value(rows, ["客户名称", "购买方", "客户"])
-    out["payee"] = find_value(rows, ["收款人户名", "收款人", "户名"])
+    # 不能把裸「户名」放进标签表: 「客户名称」里也含「户名」, 会先把买方/客户当成收款人
+    out["payee"] = find_value(rows, ["收款人户名", "收款人", "收款户名"])
     out["goods"] = find_value(rows, ["商品名称"])
 
     m = re.search(r"订单支付金额[:：]?[¥￥]?\s*([\d,]+\.\d{2})", flat)
